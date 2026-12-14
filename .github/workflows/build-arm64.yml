@@ -1,0 +1,76 @@
+name: Build IranNumberBox (ARM64)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-arm64:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract source from ZIP if present
+        run: |
+          ZIP_FILE=$(ls *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found archive: $ZIP_FILE — extracting..."
+            unzip -o "$ZIP_FILE" -d ./src_work
+            cp -rn ./src_work/* . || cp -r ./src_work/* .
+            rm -rf ./src_work
+          else
+            echo "No root ZIP found; building directly from repository files."
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set dynamic version for this build
+        id: version
+        run: |
+          VERSION_CODE=${{ github.run_number }}
+          VERSION_NAME="1.0.${{ github.run_number }}"
+          echo "VERSION_CODE=$VERSION_CODE" >> $GITHUB_ENV
+          echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_ENV
+          echo "code=$VERSION_CODE" >> $GITHUB_OUTPUT
+          echo "name=$VERSION_NAME" >> $GITHUB_OUTPUT
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build ARM64 APK
+        run: |
+          gradle assembleRelease \
+            -PversionCode=${{ env.VERSION_CODE }} \
+            -PversionName=${{ env.VERSION_NAME }} \
+            --no-daemon
+
+      - name: Prepare Output Package (Source ZIP + ARM64 APK)
+        run: |
+          mkdir -p build_outputs
+          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          cp "$APK_PATH" "build_outputs/IranNumberBox-arm64-v${{ env.VERSION_NAME }}.apk"
+          zip -r "build_outputs/IranNumberBox-src-v${{ env.VERSION_NAME }}.zip" \
+            app gradle settings.gradle.kts build.gradle.kts gradle.properties README.md .github \
+            -x "*/build/*" "*/.gradle/*"
+          echo "BUILD_VERSION=v${{ env.VERSION_NAME }} (Code: ${{ env.VERSION_CODE }})" > build_outputs/BUILD_INFO.txt
+          echo "APK_FILE=IranNumberBox-arm64-v${{ env.VERSION_NAME }}.apk" >> build_outputs/BUILD_INFO.txt
+          echo "SRC_ZIP=IranNumberBox-src-v${{ env.VERSION_NAME }}.zip" >> build_outputs/BUILD_INFO.txt
+
+      - name: Upload Build Artifacts (APK + Source ZIP)
+        uses: actions/upload-artifact@v4
+        with:
+          name: IranNumberBox-v${{ env.VERSION_NAME }}-arm64
+          path: |
+            build_outputs/IranNumberBox-arm64-v${{ env.VERSION_NAME }}.apk
+            build_outputs/IranNumberBox-src-v${{ env.VERSION_NAME }}.zip
+            build_outputs/BUILD_INFO.txt
